@@ -12,6 +12,8 @@ permissions:
 jobs:
   ubuntu:
     needs: [get-lts]
+    # empty when engines.node is above every maintained LTS; node-current still runs
+    if: needs.get-lts.outputs.lts != '[]'
     runs-on: ubuntu-latest
     services:
       redis:
