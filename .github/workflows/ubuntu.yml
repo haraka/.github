@@ -59,9 +59,20 @@ jobs:
     steps:
       - id: get
         uses: msimerson/node-lts-versions@v2
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: package.json
+          sparse-checkout-cone-mode: false
+      # skip LTS versions below the package's engines.node minimum major
+      - id: supported
+        env:
+          LTS: ${{ steps.get.outputs.lts }}
+        run: |
+          MIN=$(jq -r '.engines.node // ""' package.json | grep -oE '[0-9]+' | head -1)
+          echo "lts=$(echo "$LTS" | jq -c --argjson min "${MIN:-0}" 'map(select((tostring | tonumber) >= $min))')" >> "$GITHUB_OUTPUT"
     outputs:
       active: ${{ steps.get.outputs.active }}
       maintenance: ${{ steps.get.outputs.maintenance }}
-      lts: ${{ steps.get.outputs.lts }}
+      lts: ${{ steps.supported.outputs.lts }}
       current: ${{ steps.get.outputs.current }}
       min: ${{ steps.get.outputs.min }}
