@@ -43,6 +43,13 @@ jobs:
           submodules: true
       - uses: actions/setup-node@v6
         with:
+          node-version: '24'
+      # prepack may need devDependencies (e.g. tsc to generate .d.ts); install
+      # before the next step points @haraka/* at GitHub Packages
+      - run: npm ci || npm install
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
           registry-url: https://npm.pkg.github.com/
           scope: '@haraka'
       - name: rename package with @haraka scope
