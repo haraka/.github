@@ -70,9 +70,8 @@ jobs:
         env:
           LTS: ${{ steps.get.outputs.lts }}
         run: |
-          # lowest major across the range's || branches, e.g. ^20.19 || >=22.12 -> 20
-          MIN=$(jq '(.engines.node // "") | split("||") | map([scan("[0-9]+")][0] | select(. != null) | tonumber) | min // 0' package.json)
-          echo "lts=$(echo "$LTS" | jq -c --argjson min "$MIN" 'map(select((tostring | tonumber) >= $min))')" >> "$GITHUB_OUTPUT"
+          MIN=$(jq -r '.engines.node // ""' package.json | grep -oE '[0-9]+' | head -1)
+          echo "lts=$(echo "$LTS" | jq -c --argjson min "${MIN:-0}" 'map(select((tostring | tonumber) >= $min))')" >> "$GITHUB_OUTPUT"
     outputs:
       active: ${{ steps.get.outputs.active }}
       maintenance: ${{ steps.get.outputs.maintenance }}
