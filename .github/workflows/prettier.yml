@@ -62,10 +62,8 @@ jobs:
             exit 0
           fi
           cp /tmp/agents.md AGENTS.md
-          mkdir -p .github
-          cp /tmp/agents.md .github/copilot-instructions.md
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
-          git add AGENTS.md .github/copilot-instructions.md
+          git add AGENTS.md
           git commit -m "docs: sync AGENTS.md to v$cv from haraka/.github" || echo "No changes to commit"
           git push
