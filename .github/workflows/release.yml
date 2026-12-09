@@ -2,6 +2,15 @@ name: release
 
 on:
   workflow_call:
+    inputs:
+      workspaces:
+        description: An npm workspaces monorepo released in lockstep; every workspace version must equal the root's
+        type: boolean
+        default: false
+      test-command:
+        description: The command that must pass before the release is tagged
+        type: string
+        default: npm test
     outputs:
       changed:
         description: Whether the package version changed
@@ -39,6 +48,16 @@ jobs:
             echo "changed=false" >> $GITHUB_OUTPUT
           fi
           echo "version=$CURR_VERSION" >> $GITHUB_OUTPUT
+      - name: check workspace versions
+        if: inputs.workspaces
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          DIFFER=$(npm pkg get version --workspaces | jq -r --arg v "$VERSION" 'to_entries[] | select(.value != $v) | "\(.key)@\(.value)"')
+          if [ -n "$DIFFER" ]; then
+            echo "::error::workspace versions differ from the root's $VERSION:" $DIFFER
+            exit 1
+          fi
 
   build:
     needs: version
@@ -55,7 +74,7 @@ jobs:
           node-version: '24'
       - uses: actions/checkout@v6
       - run: npm ci || npm install
-      - run: npm test
+      - run: ${{ inputs.test-command }}
 
   create-release:
     needs: [build, version]
@@ -87,4 +106,5 @@ jobs:
         with:
           tag_name: v${{ needs.version.outputs.version }}
           name: ${{ needs.version.outputs.version }}
+          prerelease: ${{ contains(needs.version.outputs.version, '-') }}
           generate_release_notes: false
