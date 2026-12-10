@@ -2,16 +2,50 @@ name: publish
 
 on:
   workflow_call:
+    inputs:
+      workspaces:
+        description: Publish every workspace not marked private, instead of the root package
+        type: boolean
+        default: false
+      tag:
+        description: The npm dist-tag; default next for a prerelease version, else latest
+        type: string
+        default: ''
 
 env:
   CI: true
 
 jobs:
+  dist-tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+      # npm 11 refuses to publish a prerelease without --tag, so it cannot move latest by accident
+      - id: tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -z "$TAG" ]; then
+            case "$(jq -r '.version | split("+")[0]' package.json)" in
+              *-*) TAG=next ;;
+              *) TAG=latest ;;
+            esac
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
   publish-npm:
+    needs: dist-tag
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
+    env:
+      TAG: ${{ needs.dist-tag.outputs.tag }}
+      WORKSPACES: ${{ inputs.workspaces }}
     steps:
       - uses: actions/setup-node@v6
         with:
@@ -19,24 +53,32 @@ jobs:
           registry-url: https://registry.npmjs.org/
       - uses: actions/checkout@v6
       - run: npm ci || npm install
-      - run: npm publish --provenance
-      - name: republish if needed
+      # npm skips private workspaces, and publishes no root package with --workspaces
+      - run: npm publish --provenance --tag "$TAG" ${{ inputs.workspaces && '--workspaces' || '' }}
+      - name: republish haraka as Haraka
         run: |
-          PACKAGE_NAME=$(jq -r '.name' package.json)
-          if [ "$PACKAGE_NAME" = "haraka" ]; then
-            echo "Renaming 'haraka' to 'Haraka'"
+          if [ "$WORKSPACES" = true ]; then
+            DIR=$(npm query '.workspace[name="haraka"]' | jq -r '.[] | select(.private != true) | .location')
+          else
+            DIR=$(jq -r 'select(.name == "haraka") | "."' package.json)
+          fi
+          if [ -n "$DIR" ]; then
+            cd "$DIR"
+            echo "Renaming 'haraka' to 'Haraka' in $DIR"
             jq '.name = "Haraka"' package.json > package.json.tmp
             mv package.json.tmp package.json
-            echo -n "Package name updated:"
-            jq -r '.name' package.json
-            npm publish --provenance
+            npm publish --provenance --tag "$TAG"
           fi
 
   publish-ghpr:
+    needs: dist-tag
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    env:
+      TAG: ${{ needs.dist-tag.outputs.tag }}
+      WORKSPACES: ${{ inputs.workspaces }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -52,8 +94,26 @@ jobs:
           node-version: '24'
           registry-url: https://npm.pkg.github.com/
           scope: '@haraka'
-      - name: rename package with @haraka scope
-        run: node .release/js/prepend-scope.cjs @haraka
-      - run: npm publish
+      # A name already in @haraka keeps it. Dependencies keep their names, so an
+      # unscoped one (haraka-suite -> haraka) still installs from npmjs.
+      # prepend-scope would turn another scope into @haraka/@other/pkg, which
+      # GitHub Packages refuses, so those stop here before anything publishes.
+      - name: rename packages with @haraka scope
+        run: |
+          rescope() {
+            name=$(node -p "require('./package.json').name")
+            case "$name" in
+              @haraka/* | [!@]*) node "$GITHUB_WORKSPACE/.release/js/prepend-scope.cjs" @haraka ;;
+              *) echo "::error::$name: only unscoped and @haraka names can publish to GitHub Packages"; exit 1 ;;
+            esac
+          }
+          if [ "$WORKSPACES" = true ]; then
+            npm query .workspace | jq -r '.[] | select(.private != true) | .location' | while IFS= read -r DIR; do
+              (cd "$DIR" && rescope)
+            done
+          else
+            rescope
+          fi
+      - run: npm publish --tag "$TAG" ${{ inputs.workspaces && '--workspaces' || '' }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
