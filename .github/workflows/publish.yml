@@ -30,7 +30,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           if [ -z "$TAG" ]; then
-            case "$(jq -r .version package.json)" in
+            case "$(jq -r '.version | split("+")[0]' package.json)" in
               *-*) TAG=next ;;
               *) TAG=latest ;;
             esac
