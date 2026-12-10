@@ -96,14 +96,23 @@ jobs:
           scope: '@haraka'
       # A name already in @haraka keeps it. Dependencies keep their names, so an
       # unscoped one (haraka-suite -> haraka) still installs from npmjs.
+      # prepend-scope would turn another scope into @haraka/@other/pkg, which
+      # GitHub Packages refuses, so those stop here before anything publishes.
       - name: rename packages with @haraka scope
         run: |
+          rescope() {
+            name=$(node -p "require('./package.json').name")
+            case "$name" in
+              @haraka/* | [!@]*) node "$GITHUB_WORKSPACE/.release/js/prepend-scope.cjs" @haraka ;;
+              *) echo "::error::$name: only unscoped and @haraka names can publish to GitHub Packages"; exit 1 ;;
+            esac
+          }
           if [ "$WORKSPACES" = true ]; then
             npm query .workspace | jq -r '.[].location' | while IFS= read -r DIR; do
-              (cd "$DIR" && node "$GITHUB_WORKSPACE/.release/js/prepend-scope.cjs" @haraka)
+              (cd "$DIR" && rescope)
             done
           else
-            node .release/js/prepend-scope.cjs @haraka
+            rescope
           fi
       - run: npm publish --tag "$TAG" ${{ inputs.workspaces && '--workspaces' || '' }}
         env:

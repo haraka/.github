@@ -100,11 +100,19 @@ jobs:
           git config user.email "github-actions@github.com"
           git tag v${{ needs.version.outputs.version }}
           git push origin v${{ needs.version.outputs.version }}
+      - name: classify the version
+        id: semver
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        # SemVer build metadata (+...) may contain hyphens; only a hyphen before it marks a prerelease
+        run: |
+          core="${VERSION%%+*}"
+          if [[ "$core" == *-* ]]; then echo prerelease=true; else echo prerelease=false; fi >> "$GITHUB_OUTPUT"
       - name: Create GitHub Release
         if: steps.tag-check.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.version.outputs.version }}
           name: ${{ needs.version.outputs.version }}
-          prerelease: ${{ contains(needs.version.outputs.version, '-') }}
+          prerelease: ${{ steps.semver.outputs.prerelease == 'true' }}
           generate_release_notes: false
