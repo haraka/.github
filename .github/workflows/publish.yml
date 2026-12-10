@@ -99,7 +99,7 @@ jobs:
       - name: rename packages with @haraka scope
         run: |
           if [ "$WORKSPACES" = true ]; then
-            for DIR in $(npm query .workspace | jq -r '.[].location'); do
+            npm query .workspace | jq -r '.[].location' | while IFS= read -r DIR; do
               (cd "$DIR" && node "$GITHUB_WORKSPACE/.release/js/prepend-scope.cjs" @haraka)
             done
           else
