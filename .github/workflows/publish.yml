@@ -108,7 +108,7 @@ jobs:
             esac
           }
           if [ "$WORKSPACES" = true ]; then
-            npm query .workspace | jq -r '.[].location' | while IFS= read -r DIR; do
+            npm query .workspace | jq -r '.[] | select(.private != true) | .location' | while IFS= read -r DIR; do
               (cd "$DIR" && rescope)
             done
           else
