@@ -7,6 +7,10 @@ on:
         description: Publish every workspace not marked private, instead of the root package
         type: boolean
         default: false
+      independent:
+        description: With workspaces, each workspace has its own version; publish those whose name@version is not on the registry
+        type: boolean
+        default: false
       tag:
         description: The npm dist-tag; default next for a prerelease version, else latest
         type: string
@@ -22,10 +26,12 @@ jobs:
       contents: read
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      workspaces: ${{ steps.workspaces.outputs.workspaces }}
     steps:
       - uses: actions/checkout@v6
       # npm 11 refuses to publish a prerelease without --tag, so it cannot move latest by accident
       - id: tag
+        if: ${{ !inputs.independent }}
         env:
           TAG: ${{ inputs.tag }}
         run: |
@@ -36,6 +42,36 @@ jobs:
             esac
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      # Each non-private workspace with the dist-tag of its own version, and whether its version (as Haraka too, for
+      # haraka) is not on npm yet; read here, where no setup-node .npmrc sends its placeholder token.
+      - id: workspaces
+        if: inputs.workspaces && inputs.independent
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          # not on the registry only on E404: a failed lookup (timeout, 5xx) fails the step
+          unpublished() {
+            local out
+            if out=$(npm view "$1@$2" version 2>"$RUNNER_TEMP/npm-view.err"); then [ -z "$out" ]; return; fi
+            grep -q E404 "$RUNNER_TEMP/npm-view.err" || { cat "$RUNNER_TEMP/npm-view.err" >&2; exit 1; }
+          }
+          for dir in $(jq -r '.workspaces[]' package.json); do
+            if [ ! -f "$dir/package.json" ]; then continue; fi
+            read -r name version private < <(jq -r '[.name, .version, .private == true] | @tsv' "$dir/package.json")
+            if [ "$private" = true ]; then continue; fi
+            case "${version%%+*}" in
+              *-*) tag=next ;;
+              *) tag=latest ;;
+            esac
+            publish=false
+            if unpublished "$name" "$version"; then publish=true; fi
+            republish=false
+            if [ "$name" = haraka ] && unpublished Haraka "$version"; then republish=true; fi
+            jq -nc --arg name "$name" --arg version "$version" --arg dir "$dir" --arg tag "${TAG:-$tag}" \
+              --argjson publish "$publish" --argjson republish "$republish" '$ARGS.named'
+          done | jq -sc . > "$RUNNER_TEMP/workspaces.json"
+          jq . "$RUNNER_TEMP/workspaces.json"
+          echo "workspaces=$(cat "$RUNNER_TEMP/workspaces.json")" >> "$GITHUB_OUTPUT"
 
   publish-npm:
     needs: dist-tag
@@ -46,6 +82,8 @@ jobs:
     env:
       TAG: ${{ needs.dist-tag.outputs.tag }}
       WORKSPACES: ${{ inputs.workspaces }}
+      INDEPENDENT: ${{ inputs.independent }}
+      PLAN: ${{ needs.dist-tag.outputs.workspaces }}
     steps:
       - uses: actions/setup-node@v6
         with:
@@ -54,10 +92,19 @@ jobs:
       - uses: actions/checkout@v6
       - run: npm ci || npm install
       # npm skips private workspaces, and publishes no root package with --workspaces
-      - run: npm publish --provenance --tag "$TAG" ${{ inputs.workspaces && '--workspaces' || '' }}
+      - if: ${{ !inputs.independent }}
+        run: npm publish --provenance --tag "$TAG" ${{ inputs.workspaces && '--workspaces' || '' }}
+      - name: publish the workspace versions not on npm
+        if: inputs.independent
+        run: |
+          jq -r '.[] | select(.publish) | [.name, .tag] | @tsv' <<<"$PLAN" | while IFS=$'\t' read -r name tag; do
+            npm publish --provenance --tag "$tag" -w "$name"
+          done
       - name: republish haraka as Haraka
         run: |
-          if [ "$WORKSPACES" = true ]; then
+          if [ "$INDEPENDENT" = true ]; then
+            read -r DIR TAG < <(jq -r '.[] | select(.republish) | [.dir, .tag] | @tsv' <<<"$PLAN") || true
+          elif [ "$WORKSPACES" = true ]; then
             DIR=$(npm query '.workspace[name="haraka"]' | jq -r '.[] | select(.private != true) | .location')
           else
             DIR=$(jq -r 'select(.name == "haraka") | "."' package.json)
@@ -79,6 +126,7 @@ jobs:
     env:
       TAG: ${{ needs.dist-tag.outputs.tag }}
       WORKSPACES: ${{ inputs.workspaces }}
+      PLAN: ${{ needs.dist-tag.outputs.workspaces }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -114,6 +162,23 @@ jobs:
           else
             rescope
           fi
-      - run: npm publish --tag "$TAG" ${{ inputs.workspaces && '--workspaces' || '' }}
+      - if: ${{ !inputs.independent }}
+        run: npm publish --tag "$TAG" ${{ inputs.workspaces && '--workspaces' || '' }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: publish the workspace versions not on GitHub Packages
+        if: inputs.independent
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # not on the registry only on E404: a failed lookup (timeout, 5xx) fails the step
+          unpublished() {
+            local out
+            if out=$(npm view "$1@$2" version 2>"$RUNNER_TEMP/npm-view.err"); then [ -z "$out" ]; return; fi
+            grep -q E404 "$RUNNER_TEMP/npm-view.err" || { cat "$RUNNER_TEMP/npm-view.err" >&2; exit 1; }
+          }
+          jq -r '.[] | [.dir, .tag] | @tsv' <<<"$PLAN" | while IFS=$'\t' read -r dir tag; do
+            read -r name version < <(jq -r '[.name, .version] | @tsv' "$dir/package.json")
+            if ! unpublished "$name" "$version"; then continue; fi
+            (cd "$dir" && npm publish --tag "$tag")
+          done
