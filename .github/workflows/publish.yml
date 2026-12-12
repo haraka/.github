@@ -49,7 +49,12 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
         run: |
-          unpublished() { [ -z "$(npm view "$1@$2" version 2>/dev/null)" ]; }
+          # not on the registry only on E404: a failed lookup (timeout, 5xx) fails the step
+          unpublished() {
+            local out
+            if out=$(npm view "$1@$2" version 2>"$RUNNER_TEMP/npm-view.err"); then [ -z "$out" ]; return; fi
+            grep -q E404 "$RUNNER_TEMP/npm-view.err" || { cat "$RUNNER_TEMP/npm-view.err" >&2; exit 1; }
+          }
           for dir in $(jq -r '.workspaces[]' package.json); do
             if [ ! -f "$dir/package.json" ]; then continue; fi
             read -r name version private < <(jq -r '[.name, .version, .private == true] | @tsv' "$dir/package.json")
@@ -58,8 +63,10 @@ jobs:
               *-*) tag=next ;;
               *) tag=latest ;;
             esac
-            publish=$(unpublished "$name" "$version" && echo true || echo false)
-            republish=$([ "$name" = haraka ] && unpublished Haraka "$version" && echo true || echo false)
+            publish=false
+            if unpublished "$name" "$version"; then publish=true; fi
+            republish=false
+            if [ "$name" = haraka ] && unpublished Haraka "$version"; then republish=true; fi
             jq -nc --arg name "$name" --arg version "$version" --arg dir "$dir" --arg tag "${TAG:-$tag}" \
               --argjson publish "$publish" --argjson republish "$republish" '$ARGS.named'
           done | jq -sc . > "$RUNNER_TEMP/workspaces.json"
@@ -164,8 +171,14 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # not on the registry only on E404: a failed lookup (timeout, 5xx) fails the step
+          unpublished() {
+            local out
+            if out=$(npm view "$1@$2" version 2>"$RUNNER_TEMP/npm-view.err"); then [ -z "$out" ]; return; fi
+            grep -q E404 "$RUNNER_TEMP/npm-view.err" || { cat "$RUNNER_TEMP/npm-view.err" >&2; exit 1; }
+          }
           jq -r '.[] | [.dir, .tag] | @tsv' <<<"$PLAN" | while IFS=$'\t' read -r dir tag; do
             read -r name version < <(jq -r '[.name, .version] | @tsv' "$dir/package.json")
-            if [ -n "$(npm view "$name@$version" version 2>/dev/null)" ]; then continue; fi
+            if ! unpublished "$name" "$version"; then continue; fi
             (cd "$dir" && npm publish --tag "$tag")
           done

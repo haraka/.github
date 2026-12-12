@@ -72,9 +72,15 @@ jobs:
         id: unpublished
         if: inputs.workspaces && inputs.independent
         run: |
+          # not on the registry only on E404: a failed lookup (timeout, 5xx) fails the step
+          unpublished() {
+            local out
+            if out=$(npm view "$1@$2" version 2>"$RUNNER_TEMP/npm-view.err"); then [ -z "$out" ]; return; fi
+            grep -q E404 "$RUNNER_TEMP/npm-view.err" || { cat "$RUNNER_TEMP/npm-view.err" >&2; exit 1; }
+          }
           released='{}'
           while IFS=$'\t' read -r name version; do
-            if [ -z "$(npm view "$name@$version" version 2>/dev/null)" ]; then
+            if unpublished "$name" "$version"; then
               released=$(jq -c --arg n "$name" --arg v "$version" '. + {($n): $v}' <<<"$released")
             fi
           done < <(npm pkg get name version private --workspaces | jq -r '.[] | select(.private != true) | [.name, .version] | @tsv')
