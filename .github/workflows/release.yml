@@ -92,6 +92,9 @@ jobs:
     needs: version
     if: needs.version.outputs.changed == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # a test command may read this repository's workflow runs
     services:
       redis:
         image: redis
@@ -103,7 +106,10 @@ jobs:
           node-version: '24'
       - uses: actions/checkout@v6
       - run: npm ci || npm install
+      # the token and actions:read let a test command read this repository's workflow runs (e.g. wait for its CI run)
       - run: ${{ inputs.test-command }}
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   create-release:
     needs: [build, version]
