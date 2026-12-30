@@ -2,6 +2,11 @@ name: Test Coverage
 
 on:
   workflow_call:
+    inputs:
+      apt:
+        description: Space separated apt packages to install before the tests run
+        type: string
+        default: ''
 
 env:
   CI: true
@@ -24,6 +29,11 @@ jobs:
         with:
           node-version: '24'
       - uses: actions/checkout@v6
+      - name: install apt packages
+        if: inputs.apt
+        env:
+          APT: ${{ inputs.apt }}
+        run: sudo apt-get update && sudo apt-get install -y -- $APT
       - name: install
         run: npm ci || npm install
       - name: coverage

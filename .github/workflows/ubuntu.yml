@@ -2,6 +2,11 @@ name: CI
 
 on:
   workflow_call:
+    inputs:
+      apt:
+        description: Space separated apt packages to install before the tests run
+        type: string
+        default: ''
 
 env:
   CI: true
@@ -28,6 +33,11 @@ jobs:
         name: Node ${{ matrix.node-version }} on ubuntu-latest
         with:
           node-version: ${{ matrix.node-version }}
+      - name: install apt packages
+        if: inputs.apt
+        env:
+          APT: ${{ inputs.apt }}
+        run: sudo apt-get update && sudo apt-get install -y -- $APT
       - run: npm ci || npm install
       - run: npm test
 
@@ -48,6 +58,11 @@ jobs:
         name: Node ${{ matrix.node-version }} on ubuntu-latest
         with:
           node-version: ${{ matrix.node-version }}
+      - name: install apt packages
+        if: inputs.apt
+        env:
+          APT: ${{ inputs.apt }}
+        run: sudo apt-get update && sudo apt-get install -y -- $APT
       - run: npm ci || npm install
       - run: npm test
         env:
